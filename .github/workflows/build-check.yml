@@ -31,3 +31,20 @@ jobs:
           /tmp/venv/bin/fd-cn-gov list
           # _cmd_list prints one line per registered source (11 total)
           test "$(/tmp/venv/bin/fd-cn-gov list | wc -l)" -eq 11
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          pip install pytest
+          # 正文解析测试用 parse_gov_doc（与 image.yml test job 同款装法）
+          pip install "git+https://github.com/FindDataTechnology/fd-text-core@main"
+      - name: Unit tests (offline)
+        run: python -m pytest tests -q
