@@ -175,7 +175,11 @@ def _dispatch(command: str, params: dict) -> list[dict]:
             f"Available: {', '.join(SCRIPT_NAMES)}. "
             f"Alternatively use the CLI: fd-cn-gov crawl <name> [--max-pages N|--all]"
         )
-    max_pages = params.get("max_pages", _DEFAULT_MAX_PAGES[command])
+    max_pages = params.get("max_pages")
+    if max_pages is None:  # 缺键或显式 null 都回落默认上限，不能当全量
+        max_pages = _DEFAULT_MAX_PAGES[command]
+    elif not isinstance(max_pages, int) or max_pages < 0:
+        raise ValueError(f"max_pages 必须为非负整数（0 = 全量），实得 {max_pages!r}")
     mod = importlib.import_module(f"fd_cn_gov.scripts.{command}")
 
     if shape == "A":
@@ -187,11 +191,12 @@ def _dispatch(command: str, params: dict) -> list[dict]:
     if shape == "B":
         return mod.crawl(max_pages)
     if shape == "C":
+        # 单次落地预览（无分页）：任何上限（含 0=全量）都只产这一页，已天然满足。
         return mod.crawl()
     # shape == "D"
     records = []
     for nid, label in mod.list_categories():
-        records.extend(mod.crawl_category(nid, label))
+        records.extend(mod.crawl_category(nid, label, max_pages))
     return records
 
 

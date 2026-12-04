@@ -130,14 +130,24 @@ def test_failure_does_not_erase_prior_success_hash():
     assert s["failures"]["u1"]["attempts"] == 2
 
 
-def test_select_targets_skips_unchanged_and_retries_failures_last():
+def test_select_targets_skips_only_with_declared_list_hash():
+    """列表侧给出 hash 且与水位相等才可跳过（有内容依据）。"""
     s = ST.empty_state("gov")
     ST.remember_success(s, "u1", "h1")
     ST.remember_failure(s, "u2", "boom")
-    entries = [{"source_id": "u1"}, {"source_id": "u2"}, {"source_id": "u3"}]
+    entries = [{"source_id": "u1", "hash": "h1"}, {"source_id": "u2"}, {"source_id": "u3"}]
     targets, skipped = ST.select_targets(entries, s)
     assert [t["source_id"] for t in targets] == ["u3", "u2"], "新条目在前、历史失败在尾"
     assert skipped[0]["source_id"] == "u1"
+
+
+def test_select_targets_refetches_when_no_list_hash():
+    """无列表哈希时不能凭 URL 已知就跳过：必须重抓后比较正文哈希。"""
+    s = ST.empty_state("gov")
+    ST.remember_success(s, "u1", "h1")
+    targets, skipped = ST.select_targets([{"source_id": "u1"}], s)
+    assert [t["source_id"] for t in targets] == ["u1"]
+    assert skipped == []
 
 
 def test_select_targets_full_mode_ignores_hash():
@@ -321,20 +331,44 @@ def test_looks_binary_distinguishes_text_and_pdf():
 
 
 
-def test_pipeline_incremental_skips_unchanged_on_second_run():
+def test_pipeline_incremental_refetches_and_skips_unchanged_on_second_run():
+    """无列表哈希时第二轮必须重抓；正文哈希未变则不重复落盘。"""
     s3 = _FakeS3()
     entries = [_entry(1)]
     f1 = _FakeFetcher([_Resp(200, "<html>ok</html>")])
     PL.run_detail_crawl(entries, s3=s3, bucket="b", policy=_policy(),
                         fetcher=f1, parser=_fake_parser, log=lambda *a: None)
-    # 第二轮：带上一轮的 state，应全部跳过（不发请求）
-    f2 = _FakeFetcher([])
+    # 第二轮：带上一轮的 state。无列表 hash ⇒ 抓一次比较正文；未变 ⇒ 不写。
+    f2 = _FakeFetcher([_Resp(200, "<html>ok</html>")])
     stats = PL.run_detail_crawl(entries, s3=s3, bucket="b", policy=_policy(),
                                 fetcher=f2, parser=_fake_parser,
                                 state_raw=s3.objects["gov/state.json"].decode(),
                                 log=lambda *a: None)
-    assert stats.skipped_unchanged == 1 and stats.fetched == 0
-    assert f2.calls == 0, "水位命中时不得发请求"
+    assert stats.skipped_unchanged == 1 and stats.fetched == 1 and stats.written == 0
+    assert f2.calls == 1, "无列表哈希时必须重抓以比较正文哈希"
+
+
+def test_pipeline_incremental_reextracts_changed_body():
+    """同 URL 改稿：第二轮内容哈希变 ⇒ 重新落盘更新。"""
+    def parser(html):
+        d = _fake_parser(html)
+        d.body = ("新版正文" if "v2" in html else "旧版正文") * 40
+        return d
+
+    s3 = _FakeS3()
+    entries = [_entry(1)]
+    PL.run_detail_crawl(entries, s3=s3, bucket="b", policy=_policy(),
+                        fetcher=_FakeFetcher([_Resp(200, "<html>v1</html>")]),
+                        parser=parser, log=lambda *a: None)
+    stats = PL.run_detail_crawl(entries, s3=s3, bucket="b", policy=_policy(),
+                                fetcher=_FakeFetcher([_Resp(200, "<html>v2</html>")]),
+                                parser=parser,
+                                state_raw=s3.objects["gov/state.json"].decode(),
+                                log=lambda *a: None)
+    assert stats.written == 1 and stats.skipped_unchanged == 0
+    parts = sorted(k for k in s3.objects if "structured" in k)
+    rows = [json.loads(ln) for k in parts for ln in s3.objects[k].decode().splitlines() if ln]
+    assert any("新版正文" in r["content"] for r in rows), "改稿必须被采集"
 
 
 def test_pipeline_empty_body_is_failure_not_silent_skip():

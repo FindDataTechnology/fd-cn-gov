@@ -125,7 +125,7 @@ def parse_page(html, base_url):
     return items
 
 
-def crawl_category(nid, label):
+def crawl_category(nid, label, max_pages=0):
     base = f"{ROOT}1/2/{nid}/"
     records = []
     page_no = 1
@@ -146,6 +146,8 @@ def crawl_category(nid, label):
                 "date": date,
                 "url": url,
             })
+        if max_pages and page_no >= max_pages:
+            break  # 页上限（0 = 全量）
         if len(items) < PER_PAGE:
             break  # last page
         page_no += 1

@@ -46,6 +46,7 @@ class ListEntry:
     section: str = ""
     subsection: str = ""
     doc_type: str = ""
+    hash: str | None = None  # 列表侧可提供的内容指纹；无则详情层抓后比较
 
     def to_dict(self) -> dict:
         return {
@@ -57,6 +58,7 @@ class ListEntry:
             "section": self.section,
             "subsection": self.subsection,
             "doc_type": self.doc_type,
+            "hash": self.hash,
         }
 
 
@@ -120,6 +122,7 @@ def load_list_products(raw: str | bytes | list, script: str) -> list[ListEntry]:
                 section=str(item.get("section") or "").strip(),
                 subsection=str(item.get("subsection") or "").strip(),
                 doc_type=str(item.get("doc_type") or "").strip(),
+                hash=(str(item.get("hash") or "").strip() or None),
             )
         )
     return out

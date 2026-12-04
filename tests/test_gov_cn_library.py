@@ -69,12 +69,23 @@ def test_api_json_strips_html_wrapper():
     assert G._api_json("not json at all") is None
 
 
+def _ptime_ms(*cst_parts) -> int:
+    """北京时间（UTC+8）-> ptime 毫秒（ptime 是 UTC epoch 毫秒）。"""
+    from datetime import datetime, timedelta, timezone
+    return int(datetime(*cst_parts, tzinfo=timezone(timedelta(hours=8))).timestamp() * 1000)
+
+
 def test_pub_date_dot_and_ptime_fallback():
     assert G.pub_date({"pubtimeStr": "2026.11.20"}) == "2026-11-20"
     assert G.pub_date({"pubtimeStr": "2026.1.5"}) == "2026-01-05"
-    # 缺 pubtimeStr 时回退 ptime(ms)
-    got = G.pub_date({"ptime": 1791882000000})
-    assert got and len(got) == 10 and got[4] == "-"
+    # 缺 pubtimeStr 时回退 ptime(ms)。ptime 是北京时间的 epoch 毫秒：
+    # 北京时间 00:30 发布必须记当天（旧实现按 UTC 取日期，退到前一天）。
+    assert G.pub_date({"ptime": _ptime_ms(2026, 11, 20, 0, 30)}) == "2026-11-20"
+    assert G.pub_date({"ptime": _ptime_ms(2026, 11, 20, 23, 30)}) == "2026-11-20"
+    # 跨月边界：12-01 00:30 北京 = 11-30 16:30 UTC，必须落 12 月。
+    assert G.pub_date({"ptime": _ptime_ms(2026, 12, 1, 0, 30)}) == "2026-12-01"
+    # pubtimeStr 存在时优先，且不受时区改动影响。
+    assert G.pub_date({"pubtimeStr": "2026.11.20", "ptime": _ptime_ms(2026, 11, 21, 0, 30)}) == "2026-11-20"
 
 
 def test_record_to_entry_maps_fields_and_normalizes_id():

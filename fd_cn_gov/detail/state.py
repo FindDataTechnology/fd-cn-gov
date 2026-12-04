@@ -105,7 +105,9 @@ def select_targets(entries: list, state: dict, *, mode: str = "incremental") -> 
             continue
         known = hashes.get(sid)
         declared = _field(entry, "hash")
-        if mode != "full" and known and (not declared or declared == known):
+        # 只有列表侧给出内容指纹且与水位相等才可跳过；没有依据时必须重抓，
+        # 否则同 URL 改稿会被「URL 已知」永久跳过。
+        if mode != "full" and known and declared and declared == known:
             skipped.append({"source_id": sid, "reason": "unchanged"})
             continue
         targets.append(entry)

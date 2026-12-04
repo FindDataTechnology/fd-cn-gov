@@ -257,11 +257,17 @@ def run_detail_crawl(
             log(f"[fail/binary] PDF/二进制正文 {entry.url}")
             continue
 
-        records.append(rec)
         import hashlib
 
+        content_hash = hashlib.sha256(rec.content.encode("utf-8")).hexdigest()
+        # 列表未给出 hash 时无法在抓取前判定：抓完比较正文哈希，未变则不再写盘。
+        if mode != "full" and (state.get("hashes") or {}).get(entry.source_id) == content_hash:
+            stats.skipped_unchanged += 1
+            continue
+
+        records.append(rec)
         remember_success(
-            state, entry.source_id, hashlib.sha256(rec.content.encode("utf-8")).hexdigest(),
+            state, entry.source_id, content_hash,
             published=rec.published,
         )
 

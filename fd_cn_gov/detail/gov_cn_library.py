@@ -33,7 +33,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Iterator
 from urllib.parse import urlencode
 
@@ -106,7 +106,10 @@ def pub_date(rec: dict) -> str | None:
         return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
     pt = rec.get("ptime")
     if isinstance(pt, (int, float)) and pt > 0:
-        return datetime.fromtimestamp(pt / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+        # gov.cn 发布日期是北京时间（UTC+8，无夏令时）：按 UTC 取日期会让
+        # 凌晨发布的文件退到前一天（跨月时甚至退一个月）。
+        cst = timezone(timedelta(hours=8))
+        return datetime.fromtimestamp(pt / 1000, tz=cst).strftime("%Y-%m-%d")
     return None
 
 

@@ -147,21 +147,82 @@ def test_run_shape_c_single_landing(monkeypatch):
 
 
 def test_run_shape_d_category_walk(monkeypatch):
-    """形状 D（分类遍历）：list_categories() → 逐类 crawl_category(nid, label)。"""
+    """形状 D（分类遍历）：list_categories() → 逐类 crawl_category(nid, label, max_pages)。"""
     mod = importlib.import_module("fd_cn_gov.scripts.moa_govpublic_archive")
     calls: list[tuple] = []
 
     monkeypatch.setattr(mod, "list_categories", lambda: [("001", "办公厅"), ("002", "种植业司")])
 
-    def fake_crawl_category(nid, label):
-        calls.append((nid, label))
+    def fake_crawl_category(nid, label, max_pages):
+        calls.append((nid, label, max_pages))
         return [{"department": label, "department_id": nid}]
 
     monkeypatch.setattr(mod, "crawl_category", fake_crawl_category)
     records = FDcnGovProvider().run("moa_govpublic_archive", {})
 
-    assert calls == [("001", "办公厅"), ("002", "种植业司")]
+    assert calls == [("001", "办公厅", 0), ("002", "种植业司", 0)]
     assert [r["department"] for r in records] == ["办公厅", "种植业司"]
+
+
+def test_run_shape_d_passes_max_pages(monkeypatch):
+    """形状 D 声明的 max_pages 必须真正传到 crawl_category（旧实现静默丢弃）。"""
+    mod = importlib.import_module("fd_cn_gov.scripts.moa_govpublic_archive")
+    seen: list[int] = []
+
+    monkeypatch.setattr(mod, "list_categories", lambda: [("001", "办公厅")])
+    monkeypatch.setattr(mod, "crawl_category",
+                        lambda nid, label, max_pages: seen.append(max_pages) or [])
+
+    FDcnGovProvider().run("moa_govpublic_archive", {"max_pages": 1})
+    assert seen == [1]
+
+
+def test_moa_crawl_category_respects_max_pages(monkeypatch):
+    """crawl_category 自身必须遵守页上限，不能只靠派遣层。"""
+    mod = importlib.import_module("fd_cn_gov.scripts.moa_govpublic_archive")
+    fetched: list[str] = []
+
+    def fake_fetch(url):
+        fetched.append(url)
+        return 200, "<html>"
+
+    monkeypatch.setattr(mod, "fetch", fake_fetch)
+    monkeypatch.setattr(mod, "parse_page",
+                        lambda html, base: [("t", base + "1", "2026-01-01")] * mod.PER_PAGE)
+    monkeypatch.setattr(mod, "SLEEP", 0)
+
+    recs = mod.crawl_category("001", "办公厅", max_pages=1)
+    assert len(recs) == mod.PER_PAGE
+    assert len(fetched) == 1, "max_pages=1 不得请求第 2 页"
+
+
+def test_run_null_max_pages_falls_back_to_default(monkeypatch):
+    """显式 null（客户端常把未设置为 null）必须回落默认上限，不能变全量。"""
+    mod = importlib.import_module("fd_cn_gov.scripts.mot_shuju_archive")
+    seen: list[int] = []
+
+    monkeypatch.setattr(mod, "crawl_archive",
+                        lambda section, subsection, base_index, max_pages: seen.append(max_pages) or [])
+
+    FDcnGovProvider().run("mot_shuju_archive", {"max_pages": None})
+    assert seen and all(p == _DEFAULT_MAX_PAGES["mot_shuju_archive"] for p in seen)
+
+
+def test_run_explicit_zero_means_full_and_negative_rejected(monkeypatch):
+    """0 = 全量（脚本语义）；负数/非整数必须拒绝，不得静默变全量。"""
+    mod = importlib.import_module("fd_cn_gov.scripts.mot_shuju_archive")
+    seen: list[int] = []
+
+    monkeypatch.setattr(mod, "crawl_archive",
+                        lambda section, subsection, base_index, max_pages: seen.append(max_pages) or [])
+
+    FDcnGovProvider().run("mot_shuju_archive", {"max_pages": 0})
+    assert seen and all(p == 0 for p in seen)
+
+    with pytest.raises(ValueError):
+        FDcnGovProvider().run("mot_shuju_archive", {"max_pages": -1})
+    with pytest.raises(ValueError):
+        FDcnGovProvider().run("mot_shuju_archive", {"max_pages": "3"})
 
 
 def test_run_uses_script_default_when_max_pages_omitted(monkeypatch):
